@@ -30,6 +30,21 @@
 
 static bool g_run_without_emu = 0;
 
+#ifdef __ANDROID__
+#include <jni.h>
+// Written by the Java UI thread, read by the game loop.
+static SDL_atomic_t g_touch_held, g_touch_tapped;
+
+JNIEXPORT void JNICALL Java_com_dishii_zelda3_TouchControls_nativeSetButtons(JNIEnv *env, jclass cls, jint mask) {
+  SDL_AtomicSet(&g_touch_held, mask);
+  // Latch presses so that a tap shorter than one frame is not lost
+  int old;
+  do {
+    old = SDL_AtomicGet(&g_touch_tapped);
+  } while (!SDL_AtomicCAS(&g_touch_tapped, old, old | mask));
+}
+#endif
+
 // Forwards
 static bool LoadRom(const char *filename);
 static void LoadLinkGraphics();
@@ -458,6 +473,9 @@ int main(int argc, char** argv) {
     if (g_input1_state & 0xf0)
       g_gamepad_buttons = 0;
     inputs |= g_gamepad_buttons;
+#ifdef __ANDROID__
+    inputs |= SDL_AtomicGet(&g_touch_held) | SDL_AtomicSet(&g_touch_tapped, 0);
+#endif
 
     SDL_LockMutex(g_audio_mutex);
     bool is_replay = ZeldaRunFrame(inputs);

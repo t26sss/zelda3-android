@@ -8,6 +8,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.FileOutputStream;
 import android.util.Log;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
 
 //This class is the main SDLActivity and just sets up a bunch of default files
 public class MainActivity extends SDLActivity {
@@ -15,6 +19,12 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        if (!mBrokenLibraries && mLayout != null) {
+            touchControls = new TouchControls(this);
+            mLayout.addView(touchControls, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
 
         // Check if external storage is available
         if (isExternalStorageWritable()) {
@@ -59,6 +69,38 @@ public class MainActivity extends SDLActivity {
                 }
 
             }
+        }
+    }
+
+    private TouchControls touchControls;
+
+    // Hide the on-screen pad while a physical controller is in use; tap the screen to restore it
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (touchControls != null && KeyEvent.isGamepadButton(event.getKeyCode())) {
+            touchControls.setShown(false);
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (touchControls != null && (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                && (Math.abs(event.getAxisValue(MotionEvent.AXIS_X)) > 0.5f
+                || Math.abs(event.getAxisValue(MotionEvent.AXIS_Y)) > 0.5f
+                || Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)) > 0.5f
+                || Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > 0.5f)) {
+            touchControls.setShown(false);
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    // Never leave a button stuck down when the app loses focus
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (touchControls != null && !hasFocus) {
+            touchControls.release();
         }
     }
 

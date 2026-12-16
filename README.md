@@ -8,7 +8,7 @@ Running the app once will create the directory. <br>
 
 Android 13 users: check the releases tab for the Android 13 version of the app. 
 
-NOTE: Controller only. No touch controls yet. <br>
+On-screen touch controls are included. Tap × to hide them, tap anywhere to show them again. <br>
 
 How to Change Settings: <br>
 Android/data/com.dishii.zelda3/files contains zelda3.ini. Use a text editor to change options. <br>
