@@ -1,7 +1,10 @@
 
 package com.dishii.zelda3;
 import org.libsdl.app.SDLActivity;
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.widget.Toast;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -26,6 +29,8 @@ public class MainActivity extends SDLActivity {
 
     private boolean canUsePublicFolder() {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        if (Build.VERSION.SDK_INT >= 23)
+            return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
         return true;
     }
 
@@ -49,7 +54,16 @@ public class MainActivity extends SDLActivity {
                 startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             }
         }
+        // Android 6-10: ขอสิทธิ์ที่เก็บข้อมูลแบบ popup ปกติ
+        if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT < 30
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                    Manifest.permission.READ_EXTERNAL_STORAGE}, 1001);
+        }
         super.onCreate(savedInstanceState);
+        File dataDir = getExternalFilesDir(null);
+        if (dataDir != null)
+            Toast.makeText(this, "ที่เก็บข้อมูลเกม: " + dataDir.getAbsolutePath(), Toast.LENGTH_LONG).show();
 
         if (!mBrokenLibraries && mLayout != null) {
             touchControls = new TouchControls(this);
@@ -101,6 +115,13 @@ public class MainActivity extends SDLActivity {
 
             }
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == 1001 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+            Toast.makeText(this, "ให้สิทธิ์แล้ว ปิดแอพแล้วเปิดใหม่เพื่อใช้โฟลเดอร์ Zelda3", Toast.LENGTH_LONG).show();
     }
 
     private TouchControls touchControls;

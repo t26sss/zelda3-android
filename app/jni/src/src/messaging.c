@@ -2386,16 +2386,19 @@ RESTART:;
       &messaging_text_buffer[dialogue_msg_read_pos + 1]);
 
   switch (TEXTCMD_CMD(cmd)) {
-  case kTextCmd_IsLetter:
-    if (vwf_line_speed_cur >= 2) {
+  case kTextCmd_IsLetter: {
+    // Hold A (SNES A = 0x80 in joypad L) to skip the per-letter delay and print text instantly.
+    bool fast_text = (joypad1L_last & 0x80) != 0;
+    if (!fast_text && vwf_line_speed_cur >= 2) {
       vwf_line_speed_cur--;
       break;
     }
     VWF_RenderSingle(TEXTCMD_PARAM(cmd));
     dialogue_msg_read_pos += 1 + TEXTCMD_MULTIBYTE(cmd);
-    if (vwf_line_speed_cur == 0)
+    if (fast_text || vwf_line_speed_cur == 0)
       goto RESTART;
     break;
+  }
   case kTextCmd_NextPic:  // RenderText_Draw_NextImage
     if (main_module_index == 20) {
       PaletteFilterHistory();
