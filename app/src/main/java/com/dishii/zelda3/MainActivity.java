@@ -1,7 +1,11 @@
 
 package com.dishii.zelda3;
 import org.libsdl.app.SDLActivity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.os.Environment;
 import java.io.File;
 import java.io.IOException;
@@ -16,8 +20,35 @@ import android.view.ViewGroup;
 //This class is the main SDLActivity and just sets up a bunch of default files
 public class MainActivity extends SDLActivity {
 
+    // โฟลเดอร์เก็บข้อมูลเกม: /storage/emulated/0/Zelda3 (เปิดดูด้วยแอปไฟล์ได้ทุกเครื่อง)
+    // SDL_AndroidGetExternalStoragePath() เรียกเมธอดนี้ของ Activity จึงเปลี่ยนที่เก็บได้โดยไม่ต้องแก้โค้ด C
+    private static final String DATA_FOLDER = "Zelda3";
+
+    private boolean canUsePublicFolder() {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return true;
+    }
+
+    @Override
+    public File getExternalFilesDir(String type) {
+        if (type == null && canUsePublicFolder() && isExternalStorageWritable()) {
+            File dir = new File(Environment.getExternalStorageDirectory(), DATA_FOLDER);
+            if (dir.isDirectory() || dir.mkdirs()) return dir;
+        }
+        return super.getExternalFilesDir(type);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Android 11+: ขอสิทธิ์ "เข้าถึงไฟล์ทั้งหมด" ก่อน SDL เริ่ม ไม่งั้นจะ fallback ไป Android/data
+        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            }
+        }
         super.onCreate(savedInstanceState);
 
         if (!mBrokenLibraries && mLayout != null) {
@@ -51,7 +82,7 @@ public class MainActivity extends SDLActivity {
                 //copy reference saves and config to external data dir so user can change if needed.
 
                 try {
-                    AssetCopyUtil.copyAssetsToExternal(this, "saves/ref", getExternalFilesDir(null).getAbsolutePath() + "/saves/ref");
+                    AssetCopyUtil.copyAssetsToExternal(this, "saves/ref", externalDir.getAbsolutePath() + "/saves/ref");
                     datNotice.createNewFile();
                     if (configFile.createNewFile()) {
                         InputStream inputStream;
