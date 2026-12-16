@@ -29,8 +29,30 @@ android {
             // }
         }
     }
+    // ลายเซ็นคงที่: อ่านจาก environment (GitHub Secrets) หรือ keystore.properties (เครื่องตัวเอง)
+    // ถ้าไม่มีทั้งคู่ จะใช้ debug key ของเครื่องตามปกติ
+    def ksProps = new Properties()
+    def ksFile = rootProject.file('keystore.properties')
+    if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
+    def ksPath = System.getenv('KEYSTORE_PATH') ?: ksProps['storeFile']
+    def hasKeystore = ksPath != null && file(ksPath).exists()
+
+    signingConfigs {
+        if (hasKeystore) {
+            shared {
+                storeFile file(ksPath)
+                storePassword System.getenv('KEYSTORE_PASSWORD') ?: ksProps['storePassword']
+                keyAlias System.getenv('KEY_ALIAS') ?: ksProps['keyAlias']
+                keyPassword System.getenv('KEY_PASSWORD') ?: ksProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (hasKeystore) signingConfig signingConfigs.shared
+        }
         release {
+            if (hasKeystore) signingConfig signingConfigs.shared
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
