@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">Zelda3</string>
+
+    <!-- On-screen control settings -->
+    <string name="tc_title">ตั้งค่าปุ่มควบคุม</string>
+    <string name="tc_opacity">ความโปร่งใส (ความเข้มของปุ่ม)</string>
+    <string name="tc_button_size">ขนาดปุ่มทั้งหมด</string>
+    <string name="tc_stick_size">ขนาดอนาล็อก</string>
+    <string name="tc_move">ย้าย/ปรับปุ่ม</string>
+    <string name="tc_reset">รีเซ็ต</string>
+    <string name="tc_close">ปิด</string>
+    <string name="tc_done">เสร็จ</string>
+    <string name="tc_edit_hint">ลากปุ่มเพื่อย้าย • แตะปุ่มเพื่อเลือก</string>
+    <string name="tc_edit_selected">ลากเพื่อย้าย • กด − / + เพื่อปรับขนาดปุ่มนี้</string>
 </resources>
