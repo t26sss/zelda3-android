@@ -213,23 +213,21 @@ static void OwNeighbor_PatchColumns(Ppu *ppu, int tc_first, int tc_last, int tr_
   }
 }
 
-// Returns true if the margins on both sides that have a neighbouring area were filled in.
+// Fills the margins on every side that has a neighbouring area and widens the visible extra space.
 static void OwNeighbor_Apply(int *extra_left, int *extra_right) {
   g_ow_nb_patch_count = 0;
   Ppu *ppu = g_zenv.ppu;
   if (main_module_index != 9 || overworld_screen_index >= 0x80)
     return;
-  // Only the plain outdoor setup: ground tilemap at VRAM 0, 64x64, same scroll on BG1 and BG2.
-  if (ppu->bgLayer[0].tilemapAdr != 0 || !ppu->bgLayer[0].tilemapWider || !ppu->bgLayer[0].tilemapHigher)
-    return;
-  if (BG1HOFS_copy2 != BG2HOFS_copy2 || BG1VOFS_copy2 != BG2VOFS_copy2)
+  // The overworld ground lives on BG2: tilemap at VRAM word 0, 64x64 (BG1 is the overlay layer).
+  if (ppu->bgLayer[1].tilemapAdr != 0 || !ppu->bgLayer[1].tilemapWider || !ppu->bgLayer[1].tilemapHigher)
     return;
   int xs = ow_scroll_vars0.xstart, xe = ow_scroll_vars0.xend;
   if ((xs & 0x1ff) != 0)
     return;
   int max_extra = ppu->extraLeftRight;
   bool has_left = xs > 0, has_right = xe + 256 < 0x1000;
-  int hs = BG2HOFS_copy2, vs = BG2VOFS_copy2;
+  int hs = BG2HOFS_copy, vs = BG2VOFS_copy;  // the scroll values the PPU actually uses
   int tc_lo = (hs - max_extra) >> 3, tc_hi = (hs + 255 + max_extra) >> 3;
   int tr_lo = vs >> 3, tr_hi = (vs + 239) >> 3;
   int world_bit = overworld_screen_index & 0x40;
