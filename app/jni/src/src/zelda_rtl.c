@@ -347,8 +347,16 @@ static void DungNeighbor_Apply(int qm, int *extra_left, int *extra_right) {
   Ppu *ppu = g_zenv.ppu;
   int room = dungeon_room_index;
   // Only while standing in the room: during room transitions the game's own scrolling shows the next room.
-  if (main_module_index != 7 || submodule_index != 0 || room >= kDungRooms)
+  // Submodule 2 scrolls into the next room, so that one is left to the game
+  int sub = submodule_index;
+  bool playing = main_module_index == 7 && sub != 2;
+  bool menu = main_module_index == 14 && saved_module_for_menu == 7 && (sub == 1 || sub == 2);
+  if (!(playing || menu) || room >= kDungRooms)
     return;
+  // While changing floors the room number runs ahead of the picture, so cached
+  // neighbours are only used when the room on screen is known to be this one
+  bool settled = menu || sub == 0 || sub == 1 || sub == 3 || sub == 4 || sub == 5 ||
+                 sub == 8 || sub == 9 || sub == 0x10 || sub == 0x16 || sub == 0x17;
   int max_extra = ppu->extraLeftRight;
   // The room's tilemap is 512 wide and starts at a multiple of 0x200. Everything inside is real room content.
   int hs = BG2HOFS_copy2, origin = hs & ~0x1ff;
@@ -360,12 +368,12 @@ static void DungNeighbor_Apply(int qm, int *extra_left, int *extra_right) {
     in_left = *extra_left, in_right = *extra_right;
   if (in_left < max_extra) {
     bool linked = (uint8)cur_palace_index_x2 != 0xff && ((room & 15) != 0 || g_dn_link_left[room]);
-    const uint16 *snap = (linked && !house && room > 0) ? g_dn_snap[room - 1] : NULL;
+    const uint16 *snap = settled && (linked && !house && room > 0) ? g_dn_snap[room - 1] : NULL;
     DungNeighbor_PatchSide(ppu, snap, true, -max_extra, -in_left);
   }
   if (in_right < max_extra) {
     bool linked = (uint8)cur_palace_index_x2 != 0xff && ((room & 15) != 15 || g_dn_link_right[room]);
-    const uint16 *snap = (linked && !house && room + 1 < kDungRooms) ? g_dn_snap[room + 1] : NULL;
+    const uint16 *snap = settled && (linked && !house && room + 1 < kDungRooms) ? g_dn_snap[room + 1] : NULL;
     DungNeighbor_PatchSide(ppu, snap, false, 256 + in_right, 256 + max_extra);
   }
   *extra_left = max_extra;
