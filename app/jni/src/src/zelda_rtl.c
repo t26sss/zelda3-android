@@ -299,7 +299,7 @@ static void DungNeighbor_Snapshot() {
   }
 }
 
-static void DungNeighbor_PatchSide(Ppu *ppu, const uint16 *snap, int x_from, int x_to) {
+static void DungNeighbor_PatchSide(Ppu *ppu, const uint16 *snap, bool is_left, int x_from, int x_to) {
   if (x_to <= x_from)
     return;
   for (int l = 0; l < 2; l++) {
@@ -307,16 +307,26 @@ static void DungNeighbor_PatchSide(Ppu *ppu, const uint16 *snap, int x_from, int
     int hs = bg->hScroll, vs = bg->vScroll;
     int tc_lo = (hs + x_from) >> 3, tc_hi = (hs + x_to - 1) >> 3;
     int tr_lo = vs >> 3, tr_hi = (vs + 239) >> 3;
+    // Without a cached neighbour: repeat the two tile columns next to the room's outer edge.
+    int edge = is_left ? tc_hi + 1 : tc_lo - 1;
     for (int tc = tc_lo; tc <= tc_hi; tc++) {
       for (int tr = tr_lo; tr <= tr_hi; tr++) {
         if (g_ow_nb_patch_count >= kOwNbMaxPatches)
           return;
         int tx = tc & 63, ty = tr & 63;
         int addr = DungTileAddr(bg, tx, ty);
+        uint16 tile;
+        if (snap) {
+          tile = snap[l * 4096 + ty * 64 + tx];
+        } else {
+          int dist = is_left ? edge - tc : tc - edge;  // 1, 2, 3, ...
+          int src = is_left ? edge + ((dist - 1) & 1) : edge - ((dist - 1) & 1);
+          tile = ppu->vram[DungTileAddr(bg, src & 63, ty)];
+        }
         g_ow_nb_patch_addr[g_ow_nb_patch_count] = addr;
         g_ow_nb_patch_old[g_ow_nb_patch_count] = ppu->vram[addr];
         g_ow_nb_patch_count++;
-        ppu->vram[addr] = snap[l * 4096 + ty * 64 + tx];
+        ppu->vram[addr] = tile;
       }
     }
   }
@@ -329,18 +339,17 @@ static void DungNeighbor_Apply(int qm, int *extra_left, int *extra_right) {
   if (main_module_index != 7 || room >= kDungRooms)
     return;
   int max_extra = ppu->extraLeftRight;
-  const uint16 *snap_l = NULL, *snap_r = NULL;
   // Only next to the room's outer edge (the camera bound is at the room's left/right edge).
-  if ((room_bounds_x.v[qm] & 0x1ff) == 0 && (room & 15) != 0)
-    snap_l = g_dn_snap[room - 1];
-  if (((room_bounds_x.v[qm + 2] + 256) & 0x1ff) == 0 && (room & 15) != 15 && room + 1 < kDungRooms)
-    snap_r = g_dn_snap[room + 1];
-  if (snap_l) {
-    DungNeighbor_PatchSide(ppu, snap_l, -max_extra, -*extra_left);
+  bool left_edge = (room_bounds_x.v[qm] & 0x1ff) == 0;
+  bool right_edge = ((room_bounds_x.v[qm + 2] + 256) & 0x1ff) == 0;
+  if (left_edge) {
+    const uint16 *snap = (room & 15) != 0 ? g_dn_snap[room - 1] : NULL;
+    DungNeighbor_PatchSide(ppu, snap, true, -max_extra, -*extra_left);
     *extra_left = max_extra;
   }
-  if (snap_r) {
-    DungNeighbor_PatchSide(ppu, snap_r, 256 + *extra_right, 256 + max_extra);
+  if (right_edge) {
+    const uint16 *snap = ((room & 15) != 15 && room + 1 < kDungRooms) ? g_dn_snap[room + 1] : NULL;
+    DungNeighbor_PatchSide(ppu, snap, false, 256 + *extra_right, 256 + max_extra);
     *extra_right = max_extra;
   }
 }
