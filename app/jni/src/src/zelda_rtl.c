@@ -11,6 +11,7 @@
 #include "util.h"
 #include <SDL.h>
 #include "audio.h"
+#include "overworld.h"
 #include "assets.h"
 #include "android_logging.h"
 /*
@@ -143,6 +144,112 @@ static void SimpleHdma_DoLine(SimpleHdma *c) {
   c->rep_count--;
 }
 
+// ---------------------------------------------------------------------------
+// Seamless overworld screen edges (widescreen)
+//
+// The game only keeps the current area's tiles in the 64x64 tile BG ring in
+// VRAM, so the widescreen margins beyond the area's camera bounds used to be
+// blanked out (black bars until the screen transition kicked in).
+// Here, right before the frame is drawn, the margin columns are temporarily
+// filled with the tiles of the neighbouring overworld area (taken straight from
+// the world map data) and put back right after drawing. Game state, VRAM that
+// the game DMAs, and savestates are never changed permanently.
+// ---------------------------------------------------------------------------
+enum {
+  kOwNbCacheSize = 6,
+  kOwNbMaxPatches = 2048,
+  kOwNbScratchStart = 0x14000,
+  kOwNbScratchSize = 0x600,
+};
+
+typedef struct OwNeighborArea {
+  int key;  // area index + 1, 0 = empty
+  uint16 map16[32 * 64];  // 32x32 map16 entries, row stride 64 (as written by the area decompressor)
+} OwNeighborArea;
+
+static OwNeighborArea g_ow_nb_cache[kOwNbCacheSize];
+static int g_ow_nb_cache_next;
+static uint16 g_ow_nb_patch_addr[kOwNbMaxPatches];
+static uint16 g_ow_nb_patch_old[kOwNbMaxPatches];
+static int g_ow_nb_patch_count;
+
+static const uint16 *OwNeighbor_GetMap16(int area) {
+  for (int i = 0; i < kOwNbCacheSize; i++) {
+    if (g_ow_nb_cache[i].key == area + 1)
+      return g_ow_nb_cache[i].map16;
+  }
+  OwNeighborArea *e = &g_ow_nb_cache[g_ow_nb_cache_next];
+  g_ow_nb_cache_next = (g_ow_nb_cache_next + 1) % kOwNbCacheSize;
+  // The decompressor uses (and leaves garbage in) a scratch area of the game RAM. Preserve it.
+  uint8 bak[kOwNbScratchSize];
+  memcpy(bak, g_ram + kOwNbScratchStart, kOwNbScratchSize);
+  memset(e->map16, 0, sizeof(e->map16));
+  Overworld_DecompressAndDrawOneQuadrant(e->map16, area);
+  memcpy(g_ram + kOwNbScratchStart, bak, kOwNbScratchSize);
+  e->key = area + 1;
+  return e->map16;
+}
+
+static void OwNeighbor_PatchColumns(Ppu *ppu, int tc_first, int tc_last, int tr_first, int tr_last, int world_bit) {
+  const uint16 *map8 = GetMap16toMap8Table();
+  for (int tc = tc_first; tc <= tc_last; tc++) {
+    for (int tr = tr_first; tr <= tr_last; tr++) {
+      int wx = tc * 8, wy = tr * 8;
+      if (wx < 0 || wx >= 0x1000 || wy < 0 || wy >= 0x1000 || g_ow_nb_patch_count >= kOwNbMaxPatches)
+        continue;
+      int area = world_bit | (wy >> 9) << 3 | (wx >> 9);
+      const uint16 *m16 = OwNeighbor_GetMap16(area);
+      int k = m16[((wy & 0x1ff) >> 4) * 64 + ((wx & 0x1ff) >> 4)];
+      if (k >= 0xea8)
+        continue;
+      uint16 tile = map8[k * 4 + (tr & 1) * 2 + (tc & 1)];
+      int tx = tc & 63, ty = tr & 63;
+      int addr = ((ty & 32) ? 0x800 : 0) | ((tx & 32) ? 0x400 : 0) | (ty & 31) << 5 | (tx & 31);
+      g_ow_nb_patch_addr[g_ow_nb_patch_count] = addr;
+      g_ow_nb_patch_old[g_ow_nb_patch_count] = ppu->vram[addr];
+      g_ow_nb_patch_count++;
+      ppu->vram[addr] = tile;
+    }
+  }
+}
+
+// Returns true if the margins on both sides that have a neighbouring area were filled in.
+static void OwNeighbor_Apply(int *extra_left, int *extra_right) {
+  g_ow_nb_patch_count = 0;
+  Ppu *ppu = g_zenv.ppu;
+  if (main_module_index != 9 || overworld_screen_index >= 0x80)
+    return;
+  // Only the plain outdoor setup: ground tilemap at VRAM 0, 64x64, same scroll on BG1 and BG2.
+  if (ppu->bgLayer[0].tilemapAdr != 0 || !ppu->bgLayer[0].tilemapWider || !ppu->bgLayer[0].tilemapHigher)
+    return;
+  if (BG1HOFS_copy2 != BG2HOFS_copy2 || BG1VOFS_copy2 != BG2VOFS_copy2)
+    return;
+  int xs = ow_scroll_vars0.xstart, xe = ow_scroll_vars0.xend;
+  if ((xs & 0x1ff) != 0)
+    return;
+  int max_extra = ppu->extraLeftRight;
+  bool has_left = xs > 0, has_right = xe + 256 < 0x1000;
+  int hs = BG2HOFS_copy2, vs = BG2VOFS_copy2;
+  int tc_lo = (hs - max_extra) >> 3, tc_hi = (hs + 255 + max_extra) >> 3;
+  int tr_lo = vs >> 3, tr_hi = (vs + 239) >> 3;
+  int world_bit = overworld_screen_index & 0x40;
+  if (has_left) {
+    *extra_left = max_extra;
+    OwNeighbor_PatchColumns(ppu, tc_lo, IntMin(tc_hi, (xs >> 3) - 1), tr_lo, tr_hi, world_bit);
+  }
+  if (has_right) {
+    *extra_right = max_extra;
+    OwNeighbor_PatchColumns(ppu, IntMax(tc_lo, (xe + 256) >> 3), tc_hi, tr_lo, tr_hi, world_bit);
+  }
+}
+
+static void OwNeighbor_Restore() {
+  Ppu *ppu = g_zenv.ppu;
+  for (int i = g_ow_nb_patch_count - 1; i >= 0; i--)
+    ppu->vram[g_ow_nb_patch_addr[i]] = g_ow_nb_patch_old[i];
+  g_ow_nb_patch_count = 0;
+}
+
 static void ConfigurePpuSideSpace() {
   // Let PPU impl know about the maximum allowed extra space on the sides and bottom
   int extra_right = 0, extra_left = 0, extra_bottom = 0;
@@ -160,6 +267,7 @@ static void ConfigurePpuSideSpace() {
       extra_left = BG2HOFS_copy2 - ow_scroll_vars0.xstart;
       extra_right = ow_scroll_vars0.xend - BG2HOFS_copy2;
       extra_bottom = ow_scroll_vars0.yend - BG2VOFS_copy2;
+      OwNeighbor_Apply(&extra_left, &extra_right);
     }
   } else if (mod == 7) {
     // indoors, except when the light cone is in use
@@ -204,6 +312,9 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
     ConfigurePpuSideSpace();
 
   int height = render_flags & kPpuRenderFlags_Height240 ? 240 : 224;
+  // Make sure no stale patch state exists if the side space wasn't configured this frame.
+  if (!(g_zenv.ppu->extraLeftRight != 0 || render_flags & kPpuRenderFlags_Height240))
+    g_ow_nb_patch_count = 0;
 
   for (int i = 0; i <= height; i++) {
     if (i == 128 && irq_flag) {
@@ -220,6 +331,7 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
     SimpleHdma_DoLine(&hdma_chans[0]);
     SimpleHdma_DoLine(&hdma_chans[1]);
   }
+  OwNeighbor_Restore();
 }
 
 void HdmaSetup(uint32 addr6, uint32 addr7, uint8 transfer_unit, uint8 reg6, uint8 reg7, uint8 indirect_bank) {
