@@ -258,7 +258,8 @@ static void OwNeighbor_Restore() {
 // ---------------------------------------------------------------------------
 enum { kDungRooms = 0x128 };
 static uint16 *g_dn_snap[kDungRooms];  // 2 layers * 64*64 tiles, allocated on demand
-static int g_dn_room = -1, g_dn_stable;
+static int g_dn_room = -1, g_dn_stable, g_dn_last_room = -1;
+static bool g_dn_link_left[kDungRooms], g_dn_link_right[kDungRooms];  // room pairs seen connected by walking
 
 static int DungTileAddr(const BgLayer *l, int tx, int ty) {
   int a = l->tilemapAdr + ((ty & 0x1f) << 5 | (tx & 0x1f));
@@ -275,6 +276,14 @@ static void DungNeighbor_Snapshot() {
     return;
   }
   if (room != g_dn_room) {
+    // Remember which rooms are really connected left/right (also across the 16-room row boundary).
+    if (g_dn_last_room >= 0 && g_dn_last_room != room) {
+      if (room == g_dn_last_room + 1)
+        g_dn_link_right[g_dn_last_room] = g_dn_link_left[room] = true;
+      else if (room == g_dn_last_room - 1)
+        g_dn_link_left[g_dn_last_room] = g_dn_link_right[room] = true;
+    }
+    g_dn_last_room = room;
     g_dn_room = room;
     g_dn_stable = 0;
     return;
@@ -336,22 +345,26 @@ static void DungNeighbor_Apply(int qm, int *extra_left, int *extra_right) {
   g_ow_nb_patch_count = 0;
   Ppu *ppu = g_zenv.ppu;
   int room = dungeon_room_index;
-  if (main_module_index != 7 || room >= kDungRooms)
+  // Only while standing in the room: during room transitions the game's own scrolling shows the next room.
+  if (main_module_index != 7 || submodule_index != 0 || room >= kDungRooms)
     return;
   int max_extra = ppu->extraLeftRight;
-  // Only next to the room's outer edge (the camera bound is at the room's left/right edge).
-  bool left_edge = (room_bounds_x.v[qm] & 0x1ff) == 0;
-  bool right_edge = ((room_bounds_x.v[qm + 2] + 256) & 0x1ff) == 0;
-  if (left_edge) {
-    const uint16 *snap = (room & 15) != 0 ? g_dn_snap[room - 1] : NULL;
-    DungNeighbor_PatchSide(ppu, snap, true, -max_extra, -*extra_left);
-    *extra_left = max_extra;
+  // The room's tilemap is 512 wide and starts at a multiple of 0x200. Everything inside is real room content.
+  int hs = BG2HOFS_copy2, origin = hs & ~0x1ff;
+  int in_left = hs - origin;
+  int in_right = IntMax(origin + 512 - (hs + 256), 0);
+  if (in_left < max_extra) {
+    bool linked = (room & 15) != 0 || g_dn_link_left[room];
+    const uint16 *snap = (linked && room > 0) ? g_dn_snap[room - 1] : NULL;
+    DungNeighbor_PatchSide(ppu, snap, true, -max_extra, -in_left);
   }
-  if (right_edge) {
-    const uint16 *snap = ((room & 15) != 15 && room + 1 < kDungRooms) ? g_dn_snap[room + 1] : NULL;
-    DungNeighbor_PatchSide(ppu, snap, false, 256 + *extra_right, 256 + max_extra);
-    *extra_right = max_extra;
+  if (in_right < max_extra) {
+    bool linked = (room & 15) != 15 || g_dn_link_right[room];
+    const uint16 *snap = (linked && room + 1 < kDungRooms) ? g_dn_snap[room + 1] : NULL;
+    DungNeighbor_PatchSide(ppu, snap, false, 256 + in_right, 256 + max_extra);
   }
+  *extra_left = max_extra;
+  *extra_right = max_extra;
 }
 
 static void ConfigurePpuSideSpace() {
