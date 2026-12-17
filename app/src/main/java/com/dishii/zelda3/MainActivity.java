@@ -61,6 +61,14 @@ public class MainActivity extends SDLActivity {
                     Manifest.permission.READ_EXTERNAL_STORAGE}, 1001);
         }
         super.onCreate(savedInstanceState);
+
+        // Draw beside the camera cutout instead of leaving a black bar
+        if (Build.VERSION.SDK_INT >= 28) {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
         File dataDir = getExternalFilesDir(null);
         if (dataDir != null)
             Toast.makeText(this, "ที่เก็บข้อมูลเกม: " + dataDir.getAbsolutePath(), Toast.LENGTH_LONG).show();

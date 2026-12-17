@@ -103,6 +103,8 @@
             </intent-filter>
             -->
         </activity>
+        <!-- Huawei notch screens -->
+        <meta-data android:name="android.notch_support" android:value="true" />
     </application>
 
 </manifest>
