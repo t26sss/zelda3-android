@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "thai.h"
+#include "util.h"
 
 // LoROM layout of the Thai patch: banks $A0-$A3 are the second megabyte
 enum {
@@ -23,19 +24,19 @@ bool Thai_IsActive(void) {
   static bool tried;
   if (!tried) {
     tried = true;
-    FILE *f = fopen("zelda3_thai.sfc", "rb");
-    if (!f)
+    // ReadWholeFile looks in the game's data folder; a plain fopen() would not,
+    // because the working directory is never changed on Android
+    size_t size = 0;
+    uint8 *rom = ReadWholeFile("zelda3_thai.sfc", &size);
+    if (!rom)
       return false;
-    uint8 *rom = (uint8 *)malloc(kRomSize);
     static const uint8 kHook[] = { 0xae, 0xd9, 0x1c, 0xbf, 0x00, 0x12, 0x7f, 0xc9 };
-    if (rom && fread(rom, 1, kRomSize, f) == kRomSize &&
-        memcmp(rom + kHookOffset, kHook, sizeof(kHook)) == 0)
+    if (size == kRomSize && memcmp(rom + kHookOffset, kHook, sizeof(kHook)) == 0) {
       g_thai_rom = rom;
-    else {
+    } else {
       fprintf(stderr, "zelda3_thai.sfc is not the expected Thai ROM, ignoring it\n");
       free(rom);
     }
-    fclose(f);
   }
   return g_thai_rom != NULL;
 }
