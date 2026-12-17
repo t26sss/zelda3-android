@@ -16,6 +16,7 @@
 #include "attract.h"
 #include "nmi.h"
 #include "assets.h"
+#include "thai.h"
 
 static void WorldMap_AddSprite(int spr, uint8 big, uint8 flags, uint8 ch, uint16 x, uint16 y);
 static bool WorldMap_CalculateOamCoordinates(Point16U *pt);
@@ -2268,8 +2269,23 @@ void Text_LoadCharacterBuffer() {  // 8ec4e2
   MemBlk text_str = FindIndexInMemblk(dialogue, dialogue_message_index);
   const uint8 *src = text_str.ptr, *src_end = src + text_str.size, *src_org = src;
   uint8 *dst = messaging_text_buffer;
+  bool thai = false;
+  if ((g_zenv.dialogue_flags & 1) == 0) {
+    size_t thai_size;
+    const uint8 *thai_str = Thai_GetMessage(dialogue_message_index, &thai_size);
+    if (thai_str) {
+      thai = true;
+      src = thai_str, src_end = thai_str + thai_size;
+    }
+  }
   while (src < src_end) {
     uint8 c = *src++;
+    if (thai && Thai_IsPrefix(c)) {
+      // Copy both bytes untouched; the second one is a glyph index
+      *dst++ = c;
+      *dst++ = *src++;
+      continue;
+    }
     if (c >= kTextDictBase) {
       MemBlk blk = FindIndexInMemblk(dictionary, c - kTextDictBase);
       memcpy(dst, blk.ptr, blk.size);
@@ -2384,6 +2400,13 @@ void RenderText_Draw_MessageCharacters() {  // 8ec984
 RESTART:;
   uint32 cmd = Text_DecodeCmd(messaging_text_buffer[dialogue_msg_read_pos],
       &messaging_text_buffer[dialogue_msg_read_pos + 1]);
+
+  uint8 first = messaging_text_buffer[dialogue_msg_read_pos];
+  if ((g_zenv.dialogue_flags & 1) == 0 && Thai_IsPrefix(first) && Thai_IsActive()) {
+    int glyph = kThaiGlyphFlag | (first - kThaiPrefix) << 7 |
+                (messaging_text_buffer[dialogue_msg_read_pos + 1] & 0x7f);
+    cmd = TEXTCMD_MK(glyph, kTextCmd_IsLetter, 1);
+  }
 
   switch (TEXTCMD_CMD(cmd)) {
   case kTextCmd_IsLetter: {
@@ -2524,7 +2547,15 @@ void VWF_RenderSingle(int c) {  // 8ecab8
   }
   
   const uint8 *kFontData = FindIndexInMemblk(g_zenv.dialogue_font_blk, 0).ptr;
-  uint8 width = FindIndexInMemblk(g_zenv.dialogue_font_blk, 1).ptr[c];
+  uint8 width;
+  if (c & kThaiGlyphFlag) {
+    int page = (c >> 7) & 3;
+    c &= 0x7f;
+    kFontData = Thai_GetFont(page);
+    width = Thai_GetWidth(page, c);
+  } else {
+    width = FindIndexInMemblk(g_zenv.dialogue_font_blk, 1).ptr[c];
+  }
   assert(width <= 8);
 
   int i = vwf_var1++;
