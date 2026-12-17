@@ -248,6 +248,103 @@ static void OwNeighbor_Restore() {
   g_ow_nb_patch_count = 0;
 }
 
+// ---------------------------------------------------------------------------
+// Seamless dungeon room edges (widescreen) for rooms that were already visited
+//
+// While the player stands in a room the two BG tilemaps are copied into a per-room
+// cache. When a neighbouring room (index -1 / +1) has been seen before, its cached
+// tiles are drawn (temporarily, like the overworld patch) in the margin that used to be
+// black next to the room's outer edge.
+// ---------------------------------------------------------------------------
+enum { kDungRooms = 0x128 };
+static uint16 *g_dn_snap[kDungRooms];  // 2 layers * 64*64 tiles, allocated on demand
+static int g_dn_room = -1, g_dn_stable;
+
+static int DungTileAddr(const BgLayer *l, int tx, int ty) {
+  int a = l->tilemapAdr + ((ty & 0x1f) << 5 | (tx & 0x1f));
+  if ((tx & 0x20) && l->tilemapWider) a += 0x400;
+  if ((ty & 0x20) && l->tilemapHigher) a += l->tilemapWider ? 0x800 : 0x400;
+  return a & 0x7fff;
+}
+
+static void DungNeighbor_Snapshot() {
+  Ppu *ppu = g_zenv.ppu;
+  int room = dungeon_room_index;
+  if (main_module_index != 7 || submodule_index != 0 || room >= kDungRooms) {
+    g_dn_room = -1;
+    return;
+  }
+  if (room != g_dn_room) {
+    g_dn_room = room;
+    g_dn_stable = 0;
+    return;
+  }
+  g_dn_stable++;
+  // First copy once the room has been stable for a few frames, then refresh about once a second.
+  if (g_dn_stable != 10 && g_dn_stable % 60 != 0)
+    return;
+  if (g_dn_stable > 1000000)
+    g_dn_stable = 60;
+  if (!g_dn_snap[room]) {
+    g_dn_snap[room] = (uint16 *)calloc(2 * 64 * 64, sizeof(uint16));
+    if (!g_dn_snap[room])
+      return;
+  }
+  for (int l = 0; l < 2; l++) {
+    const BgLayer *bg = &ppu->bgLayer[l];
+    uint16 *dst = g_dn_snap[room] + l * 4096;
+    for (int ty = 0; ty < 64; ty++)
+      for (int tx = 0; tx < 64; tx++)
+        dst[ty * 64 + tx] = ppu->vram[DungTileAddr(bg, tx, ty)];
+  }
+}
+
+static void DungNeighbor_PatchSide(Ppu *ppu, const uint16 *snap, int x_from, int x_to) {
+  if (x_to <= x_from)
+    return;
+  for (int l = 0; l < 2; l++) {
+    const BgLayer *bg = &ppu->bgLayer[l];
+    int hs = bg->hScroll, vs = bg->vScroll;
+    int tc_lo = (hs + x_from) >> 3, tc_hi = (hs + x_to - 1) >> 3;
+    int tr_lo = vs >> 3, tr_hi = (vs + 239) >> 3;
+    for (int tc = tc_lo; tc <= tc_hi; tc++) {
+      for (int tr = tr_lo; tr <= tr_hi; tr++) {
+        if (g_ow_nb_patch_count >= kOwNbMaxPatches)
+          return;
+        int tx = tc & 63, ty = tr & 63;
+        int addr = DungTileAddr(bg, tx, ty);
+        g_ow_nb_patch_addr[g_ow_nb_patch_count] = addr;
+        g_ow_nb_patch_old[g_ow_nb_patch_count] = ppu->vram[addr];
+        g_ow_nb_patch_count++;
+        ppu->vram[addr] = snap[l * 4096 + ty * 64 + tx];
+      }
+    }
+  }
+}
+
+static void DungNeighbor_Apply(int qm, int *extra_left, int *extra_right) {
+  g_ow_nb_patch_count = 0;
+  Ppu *ppu = g_zenv.ppu;
+  int room = dungeon_room_index;
+  if (main_module_index != 7 || room >= kDungRooms)
+    return;
+  int max_extra = ppu->extraLeftRight;
+  const uint16 *snap_l = NULL, *snap_r = NULL;
+  // Only next to the room's outer edge (the camera bound is at the room's left/right edge).
+  if ((room_bounds_x.v[qm] & 0x1ff) == 0 && (room & 15) != 0)
+    snap_l = g_dn_snap[room - 1];
+  if (((room_bounds_x.v[qm + 2] + 256) & 0x1ff) == 0 && (room & 15) != 15 && room + 1 < kDungRooms)
+    snap_r = g_dn_snap[room + 1];
+  if (snap_l) {
+    DungNeighbor_PatchSide(ppu, snap_l, -max_extra, -*extra_left);
+    *extra_left = max_extra;
+  }
+  if (snap_r) {
+    DungNeighbor_PatchSide(ppu, snap_r, 256 + *extra_right, 256 + max_extra);
+    *extra_right = max_extra;
+  }
+}
+
 static void ConfigurePpuSideSpace() {
   // Let PPU impl know about the maximum allowed extra space on the sides and bottom
   int extra_right = 0, extra_left = 0, extra_bottom = 0;
@@ -273,6 +370,7 @@ static void ConfigurePpuSideSpace() {
       int qm = quadrant_fullsize_x >> 1;
       extra_left = IntMax(BG2HOFS_copy2 - room_bounds_x.v[qm], 0);
       extra_right = IntMax(room_bounds_x.v[qm + 2] - BG2HOFS_copy2, 0);
+      DungNeighbor_Apply(qm, &extra_left, &extra_right);
     }
 
     int qy = quadrant_fullsize_y >> 1;
@@ -288,6 +386,8 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
   SimpleHdma hdma_chans[2];
 
   PpuBeginDrawing(g_zenv.ppu, pixel_buffer, pitch, render_flags);
+
+  DungNeighbor_Snapshot();
 
   dma_startDma(g_zenv.dma, HDMAEN_copy, true);
 
