@@ -30,6 +30,7 @@ public class TouchControls extends View {
             A = 1 << 8, X = 1 << 9, L = 1 << 10, R = 1 << 11;
 
     private static native void nativeSetButtons(int mask);
+    private static native void nativeSetMinimap(float fx, float fy, float size, float aspect);
 
     private static final String PREFS = "touch_controls";
     private static final float MIN_CTRL_SCALE = 0.5f, MAX_CTRL_SCALE = 2.5f;
@@ -71,6 +72,8 @@ public class TouchControls extends View {
         new Control("SELECT", "SELECT", SELECT, 20, 0.442f, 0.922f),
         new Control("START", "START", START, 20, 0.558f, 0.922f),
     };
+    // Drawn by the game itself; listed here so that the editor can move and resize it
+    private final Control map = new Control("map", "MAP", 0, 43, 0.896f, 0.339f);
     private final Control[] all;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -105,7 +108,8 @@ public class TouchControls extends View {
     public TouchControls(Context context) {
         super(context);
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        all = new Control[buttons.length + 3];
+        all = new Control[buttons.length + 4];
+        all[buttons.length + 3] = map;
         all[0] = stick;
         all[1] = hide;
         all[2] = gear;
@@ -178,11 +182,13 @@ public class TouchControls extends View {
 
     private void layout() {
         for (Control c : all) {
-            float size = c == stick ? stickSize : (c == hide || c == gear ? 1f : buttonSize);
+            float size = c == stick ? stickSize : (c == hide || c == gear || c == map ? 1f : buttonSize);
             c.r = c.baseR * unit * size * c.scale;
             c.x = clamp(c.fx * viewW, c.r * 0.5f, viewW - c.r * 0.5f);
             c.y = clamp(c.fy * viewH, c.r * 0.5f, viewH - c.r * 0.5f);
         }
+        if (viewH > 0)
+            nativeSetMinimap(map.x / viewW, map.y / viewH, 2 * map.r / viewH, (float) viewW / viewH);
         float s = unit;
         float pw = 300 * s, ph = 70 * s, bw = 56 * s, bh = 34 * s;
         panel.set(viewW / 2f - pw / 2f, viewH / 2f - ph / 2f, viewW / 2f + pw / 2f, viewH / 2f + ph / 2f);

@@ -354,14 +354,18 @@ static void DungNeighbor_Apply(int qm, int *extra_left, int *extra_right) {
   int hs = BG2HOFS_copy2, origin = hs & ~0x1ff;
   int in_left = hs - origin;
   int in_right = IntMax(origin + 512 - (hs + 256), 0);
+  // Houses and caves share one tilemap with unrelated areas, so stop at the room bounds
+  bool house = (uint8)cur_palace_index_x2 == 0xff;
+  if (house)
+    in_left = *extra_left, in_right = *extra_right;
   if (in_left < max_extra) {
     bool linked = (uint8)cur_palace_index_x2 != 0xff && ((room & 15) != 0 || g_dn_link_left[room]);
-    const uint16 *snap = (linked && room > 0) ? g_dn_snap[room - 1] : NULL;
+    const uint16 *snap = (linked && !house && room > 0) ? g_dn_snap[room - 1] : NULL;
     DungNeighbor_PatchSide(ppu, snap, true, -max_extra, -in_left);
   }
   if (in_right < max_extra) {
     bool linked = (uint8)cur_palace_index_x2 != 0xff && ((room & 15) != 15 || g_dn_link_right[room]);
-    const uint16 *snap = (linked && room + 1 < kDungRooms) ? g_dn_snap[room + 1] : NULL;
+    const uint16 *snap = (linked && !house && room + 1 < kDungRooms) ? g_dn_snap[room + 1] : NULL;
     DungNeighbor_PatchSide(ppu, snap, false, 256 + in_right, 256 + max_extra);
   }
   *extra_left = max_extra;

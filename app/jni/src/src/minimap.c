@@ -4,11 +4,23 @@
 #include "assets.h"
 #include "snes/ppu.h"
 
-enum {
-  kMapSize = 52,    // on-screen size in game pixels; one of them covers 16 world pixels
-  kMapRight = 6,    // distance from the right edge
-  kMapTop = 50,     // below the R button
-};
+// Placement chosen in the button editor, as fractions of the screen. One minimap
+// pixel covers 16 world pixels, so a bigger minimap shows a bigger area.
+static volatile float g_map_fx = 0.896f, g_map_fy = 0.339f;  // centre
+static volatile float g_map_size = 0.24f;                    // of the screen height
+static volatile float g_view_aspect = 2.167f;                // screen width / height
+
+#ifdef __ANDROID__
+#include <jni.h>
+JNIEXPORT void JNICALL Java_com_dishii_zelda3_TouchControls_nativeSetMinimap(
+    JNIEnv *env, jclass cls, jfloat fx, jfloat fy, jfloat size, jfloat aspect) {
+  g_map_fx = fx, g_map_fy = fy, g_map_size = size, g_view_aspect = aspect;
+}
+#endif
+
+static int Clamp(int v, int lo, int hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
 
 // The world map is a 64x64 tile plane (512x512 pixels). The world itself sits in
 // the middle 32x32 tiles, with clouds around it.
@@ -47,17 +59,26 @@ void Minimap_Draw(uint8 *pixels, size_t pitch, uint32 render_flags) {
     return;
 
   int width = 256 + g_zenv.ppu->extraLeftRight * 2;
-  int left = width - kMapRight - kMapSize;
+  int height = render_flags & kPpuRenderFlags_Height240 ? 240 : 224;
+  // Convert screen fractions to game pixels. The picture is scaled to fit the
+  // screen and centred. Lengths here are in units of the screen height.
+  float view = g_view_aspect;
+  float scale = view / width < 1.0f / height ? view / width : 1.0f / height;
+  int size = Clamp((int)(g_map_size / scale), 24, 120);
+  float cx_px = (g_map_fx * view - (view - width * scale) / 2) / scale;
+  float cy_px = (g_map_fy - (1.0f - height * scale) / 2) / scale;
+  int left = Clamp((int)cx_px - size / 2, 1, width - size - 1);
+  int top = Clamp((int)cy_px - size / 2, 1, height - size - 1);
   bool dark = (overworld_screen_index & 0x40) != 0;
   // Map pixel under the player
   int cx = (link_x_coord >> 4) + 128, cy = (link_y_coord >> 4) + 128;
 
-  for (int y = -1; y <= kMapSize; y++) {
-    uint32 *dst = (uint32 *)(pixels + (kMapTop + y) * pitch) + left;
-    for (int x = -1; x <= kMapSize; x++) {
-      int dx = x - kMapSize / 2, dy = y - kMapSize / 2;
+  for (int y = -1; y <= size; y++) {
+    uint32 *dst = (uint32 *)(pixels + (top + y) * pitch) + left;
+    for (int x = -1; x <= size; x++) {
+      int dx = x - size / 2, dy = y - size / 2;
       uint32 color;
-      if (x < 0 || y < 0 || x == kMapSize || y == kMapSize)
+      if (x < 0 || y < 0 || x == size || y == size)
         color = 0xd0d0d0;  // frame
       else if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1)
         color = (frame_counter & 0x10) ? 0xffffff : 0xff2020;  // player
